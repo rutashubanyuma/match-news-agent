@@ -8,7 +8,7 @@ free Groq model, and writes everything to match_news.json for your app.
 Environment variables:
   API_FOOTBALL_KEY  (required)  your API-Football key
   GROQ_API_KEY      (required)  free key from console.groq.com
-  SOCCER_APP_TOKEN  (optional)  read-only GitHub token for the soccer-app repo (jackpot matches)
+  SOCCER_APP_JACKPOTS (optional) path to a copy of the soccer-app's data/jackpots.json
   GROQ_MODEL        (optional)  overrides the built-in model list
   DAYS_AHEAD        (optional)  default: 7
   DRY_RUN=1         (optional)  skip API-Football and Groq; only test news search
@@ -81,14 +81,10 @@ def norm(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def load_app_jackpots(token):
-    """Read the soccer-app's current jackpots (data/jackpots.json in its private repo)."""
-    url = ("https://api.github.com/repos/rutashubanyuma/soccer-app/contents/"
-           "data/jackpots.json")
-    raw = http_get(url, {"Authorization": f"Bearer {token}",
-                         "Accept": "application/vnd.github.raw"})
+def load_app_jackpots(path):
+    """Read the soccer-app's current jackpots from a checked-out copy of data/jackpots.json."""
     items = []
-    for jp in json.loads(raw).get("jackpots", []):
+    for jp in json.loads(Path(path).read_text()).get("jackpots", []):
         for m in jp.get("matches", []):
             items.append({"fixture_id": m.get("fixture_id"), "home": m["home"],
                           "away": m["away"], "kickoff": m.get("kickoff_utc"),
@@ -97,14 +93,14 @@ def load_app_jackpots(token):
     return items
 
 
-def add_jackpots(fixtures, token=""):
-    """Jackpot matches come from the soccer-app (needs SOCCER_APP_TOKEN) or, if that is
+def add_jackpots(fixtures, app_file=""):
+    """Jackpot matches come from the soccer-app (a copy of its data/jackpots.json) or, if that is
     missing or fails, from jackpots.json: [{"home": "...", "away": "...", "jackpot": "..."}].
     Matches are linked to API-Football fixtures by fixture id, else by team names."""
     items = None
-    if token:
+    if app_file and Path(app_file).exists():
         try:
-            items = load_app_jackpots(token)
+            items = load_app_jackpots(app_file)
             print(f"{len(items)} jackpot matches read from the soccer-app")
         except Exception as e:  # noqa: BLE001
             print(f"  could not read soccer-app jackpots ({e}); using jackpots.json",
@@ -288,7 +284,7 @@ def main():
             sys.exit("Set API_FOOTBALL_KEY and GROQ_API_KEY.")
         GROQ_MODELS.extend(pick_models(gem_key))
         fixtures = fetch_fixtures(api_key)
-    fixtures = add_jackpots(fixtures, os.environ.get("SOCCER_APP_TOKEN", ""))
+    fixtures = add_jackpots(fixtures, os.environ.get("SOCCER_APP_JACKPOTS", ""))
     print(f"{len(fixtures)} matches to check")
 
     previous = {}

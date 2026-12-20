@@ -22,8 +22,8 @@ Runs in the cloud (GitHub Actions, free) twice a day (00:00 and 12:00 UTC), even
 
 ## Weekly jackpots
 
-With a `SOCCER_APP_TOKEN` secret (a read-only token for the soccer-app repo) the agent reads
-`data/jackpots.json` from the soccer-app itself, so nothing needs typing. Without the token it
+With a `SOCCER_APP_DEPLOY_KEY` secret (a read-only deploy key on the soccer-app repo, never expires)
+the workflow fetches `data/jackpots.json` from the soccer-app itself, so nothing needs typing. Without the token it
 falls back to the manual `jackpots.json` below.
 
 ### Manual list
