@@ -127,9 +127,33 @@ class StopAI(Exception):
 
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-# Tried in order. The first is better; the second has a larger free daily allowance.
-GROQ_MODELS = ([os.environ["GROQ_MODEL"]] if os.environ.get("GROQ_MODEL")
-               else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"])
+GROQ_MODELS = []   # filled in at start-up by pick_models()
+
+
+def pick_models(key):
+    """GROQ_MODEL if set; else ask Groq which chat models this key can use: the biggest
+    first (best summaries), then the smallest (usually the largest free daily allowance)."""
+    if os.environ.get("GROQ_MODEL"):
+        return [os.environ["GROQ_MODEL"]]
+    data = json.loads(http_get("https://api.groq.com/openai/v1/models",
+                               {"Authorization": f"Bearer {key}"}))
+    skip = ("whisper", "tts", "guard", "orpheus", "embed", "playai", "safeguard", "compound")
+    found = []
+    for m in data.get("data", []):
+        mid = m.get("id", "")
+        if m.get("active") is False or any(k in mid.lower() for k in skip):
+            continue
+        sz = re.search(r"(\d+(?:\.\d+)?)b", mid.lower())
+        found.append((float(sz.group(1)) if sz else 0.0, mid))
+    print("Groq models available:", ", ".join(i for _, i in sorted(found, reverse=True)))
+    sized = sorted((f for f in found if f[0] > 0), reverse=True)
+    if not sized:
+        sys.exit("No usable Groq chat model found for this key.")
+    ids = [sized[0][1]] + ([sized[-1][1]] if sized[-1][1] != sized[0][1] else [])
+    print("Using Groq models:", ", ".join(ids))
+    return ids
+
+
 _dead_models = set()
 _failures = 0
 
@@ -167,7 +191,7 @@ def groq_chat(prompt, key):
                     time.sleep(min(wait, 60) + 1)
                     continue
                 if e.code in (400, 404):
-                    print(f"  {model}: unavailable ({e.code}), trying next model",
+                    print(f"  {model}: unavailable ({e.code}: {msg[:120]}), trying next model",
                           file=sys.stderr)
                     _dead_models.add(model)
                     break
@@ -218,6 +242,7 @@ def main():
     else:
         if not api_key or not gem_key:
             sys.exit("Set API_FOOTBALL_KEY and GROQ_API_KEY.")
+        GROQ_MODELS.extend(pick_models(gem_key))
         fixtures = fetch_fixtures(api_key)
     fixtures = add_jackpots(fixtures)
     print(f"{len(fixtures)} matches to check")
