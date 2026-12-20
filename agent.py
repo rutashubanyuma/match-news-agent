@@ -263,6 +263,8 @@ def main():
     results = {}
     for m in fixtures:
         old = previous.get(m["id"])
+        if old and old.get("has_news") and not (old.get("summary") or "").strip():
+            old = None   # an empty summary from an earlier run is never reused
         if old and old.get("updated"):
             age = now - datetime.fromisoformat(old["updated"])
             if age < timedelta(hours=REFRESH_HOURS):
