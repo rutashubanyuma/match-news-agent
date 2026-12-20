@@ -22,6 +22,12 @@ Runs in the cloud (GitHub Actions, free) twice a day (00:00 and 12:00 UTC), even
 
 ## Weekly jackpots
 
+With a `SOCCER_APP_TOKEN` secret (a read-only token for the soccer-app repo) the agent reads
+`data/jackpots.json` from the soccer-app itself, so nothing needs typing. Without the token it
+falls back to the manual `jackpots.json` below.
+
+### Manual list
+
 Edit `jackpots.json` each week with the jackpot matches (home, away, and a
 label). Team names are matched to API-Football fixtures; unmatched ones are
 still searched and appear under an id starting `jp-`.

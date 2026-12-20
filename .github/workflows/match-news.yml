@@ -25,6 +25,7 @@ jobs:
         env:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SOCCER_APP_TOKEN: ${{ secrets.SOCCER_APP_TOKEN }}
           REFRESH_HOURS: ${{ inputs.force && '0' || '6' }}
         run: python agent.py
       - name: Commit results

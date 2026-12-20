@@ -8,6 +8,7 @@ free Groq model, and writes everything to match_news.json for your app.
 Environment variables:
   API_FOOTBALL_KEY  (required)  your API-Football key
   GROQ_API_KEY      (required)  free key from console.groq.com
+  SOCCER_APP_TOKEN  (optional)  read-only GitHub token for the soccer-app repo (jackpot matches)
   GROQ_MODEL        (optional)  overrides the built-in model list
   DAYS_AHEAD        (optional)  default: 7
   DRY_RUN=1         (optional)  skip API-Football and Groq; only test news search
@@ -80,24 +81,59 @@ def norm(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def add_jackpots(fixtures):
-    """jackpots.json: [{"home": "...", "away": "...", "jackpot": "Sportpesa Mega"}]
-    Matched to API fixtures by team name; otherwise added as stand-alone entries."""
-    if not JACKPOT_FILE.exists():
-        return fixtures
-    items = json.loads(JACKPOT_FILE.read_text())
+def load_app_jackpots(token):
+    """Read the soccer-app's current jackpots (data/jackpots.json in its private repo)."""
+    url = ("https://api.github.com/repos/rutashubanyuma/soccer-app/contents/"
+           "data/jackpots.json")
+    raw = http_get(url, {"Authorization": f"Bearer {token}",
+                         "Accept": "application/vnd.github.raw"})
+    items = []
+    for jp in json.loads(raw).get("jackpots", []):
+        for m in jp.get("matches", []):
+            items.append({"fixture_id": m.get("fixture_id"), "home": m["home"],
+                          "away": m["away"], "kickoff": m.get("kickoff_utc"),
+                          "league": m.get("competition") or "Jackpot",
+                          "jackpot": jp.get("name", "")})
+    return items
+
+
+def add_jackpots(fixtures, token=""):
+    """Jackpot matches come from the soccer-app (needs SOCCER_APP_TOKEN) or, if that is
+    missing or fails, from jackpots.json: [{"home": "...", "away": "...", "jackpot": "..."}].
+    Matches are linked to API-Football fixtures by fixture id, else by team names."""
+    items = None
+    if token:
+        try:
+            items = load_app_jackpots(token)
+            print(f"{len(items)} jackpot matches read from the soccer-app")
+        except Exception as e:  # noqa: BLE001
+            print(f"  could not read soccer-app jackpots ({e}); using jackpots.json",
+                  file=sys.stderr)
+    if items is None:
+        if not JACKPOT_FILE.exists():
+            return fixtures
+        items = json.loads(JACKPOT_FILE.read_text())
+    cutoff = datetime.now(timezone.utc) - timedelta(days=2)
+    by_id = {f["id"]: f for f in fixtures}
     by_teams = {(norm(f["home"]), norm(f["away"])): f for f in fixtures}
     for it in items:
+        ko = it.get("kickoff")
+        if ko:
+            try:
+                if datetime.fromisoformat(ko) < cutoff:
+                    continue   # long over: nothing to report
+            except ValueError:
+                pass
         key = (norm(it["home"]), norm(it["away"]))
-        match = by_teams.get(key)
+        match = (by_id.get(str(it["fixture_id"])) if it.get("fixture_id") else None) \
+            or by_teams.get(key)
         if match:
             match["jackpot"] = it.get("jackpot", "")
         else:
+            fid = str(it["fixture_id"]) if it.get("fixture_id") else f"jp-{key[0]}-{key[1]}"
             fixtures.append({
-                "id": f"jp-{key[0]}-{key[1]}",
-                "league": it.get("league", "Jackpot"),
-                "kickoff": it.get("kickoff"),
-                "home": it["home"], "away": it["away"],
+                "id": fid, "league": it.get("league", "Jackpot"),
+                "kickoff": ko, "home": it["home"], "away": it["away"],
                 "jackpot": it.get("jackpot", ""),
             })
     return fixtures
@@ -252,7 +288,7 @@ def main():
             sys.exit("Set API_FOOTBALL_KEY and GROQ_API_KEY.")
         GROQ_MODELS.extend(pick_models(gem_key))
         fixtures = fetch_fixtures(api_key)
-    fixtures = add_jackpots(fixtures)
+    fixtures = add_jackpots(fixtures, os.environ.get("SOCCER_APP_TOKEN", ""))
     print(f"{len(fixtures)} matches to check")
 
     previous = {}
@@ -307,6 +343,16 @@ def main():
                       for n in links] if has_news else [],
             "updated": now.isoformat(),
         }
+
+    keep_after = now - timedelta(days=7)   # matches that dropped out of the window stay for a week
+    for mid, old in previous.items():
+        ko = old.get("kickoff")
+        if mid not in results and ko and (old.get("summary") or old.get("has_news") is False):
+            try:
+                if datetime.fromisoformat(ko) > keep_after:
+                    results[mid] = old
+            except ValueError:
+                pass
 
     OUT_FILE.write_text(json.dumps(
         {"generated": now.isoformat(), "matches": results}, indent=2,
