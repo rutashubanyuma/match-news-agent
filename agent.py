@@ -3,14 +3,14 @@
 
 Fetches upcoming fixtures from API-Football, searches Google News (RSS) for
 injury / absence / fatigue news on both teams, summarises the headlines with a
-free Gemini model, and writes everything to match_news.json for your app.
+free Groq model, and writes everything to match_news.json for your app.
 
 Environment variables:
   API_FOOTBALL_KEY  (required)  your API-Football key
-  GEMINI_API_KEY    (required)  free key from Google AI Studio
-  GEMINI_MODEL      (optional)  default: gemini-2.0-flash
+  GROQ_API_KEY      (required)  free key from console.groq.com
+  GROQ_MODEL        (optional)  overrides the built-in model list
   DAYS_AHEAD        (optional)  default: 7
-  DRY_RUN=1         (optional)  skip API-Football and Gemini; only test news search
+  DRY_RUN=1         (optional)  skip API-Football and Groq; only test news search
 """
 import json
 import os
@@ -39,8 +39,6 @@ LEAGUES = {
 
 API_FOOTBALL = "https://v3.football.api-sports.io"
 DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "7"))
-GEMINI_MODEL = None  # chosen at start-up by pick_model()
-gemini_failures = 0
 REFRESH_HOURS = 6          # don't re-summarise a match more often than this
 MAX_HEADLINES = 8          # per team
 UA = {"User-Agent": "Mozilla/5.0 (match-news-agent)"}
@@ -124,25 +122,71 @@ def news_for(team):
     return out
 
 
-def pick_model(key):
-    """Use GEMINI_MODEL if set, else the newest stable 'flash' model the key can use."""
-    if os.environ.get("GEMINI_MODEL"):
-        return os.environ["GEMINI_MODEL"]
-    data = json.loads(http_get(
-        f"https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key={key}"))
-    found = []
-    for m in data.get("models", []):
-        name = m["name"].split("/", 1)[1]
-        if "generateContent" not in m.get("supportedGenerationMethods", []):
+class StopAI(Exception):
+    """Raised when the AI service can no longer be used this run (bad key, limits used up)."""
+
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Tried in order. The first is better; the second has a larger free daily allowance.
+GROQ_MODELS = ([os.environ["GROQ_MODEL"]] if os.environ.get("GROQ_MODEL")
+               else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"])
+_dead_models = set()
+_failures = 0
+
+
+def groq_chat(prompt, key):
+    """One chat request, trying each model in turn. Returns text, or None for one bad match."""
+    global _failures
+    for model in GROQ_MODELS:
+        if model in _dead_models:
             continue
-        mt = re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?", name)
-        if mt:
-            found.append((0 if mt.group(2) else 1, float(mt.group(1)), name))
-    if not found:
-        sys.exit("No usable Gemini flash model found for this key.")
-    found.sort(reverse=True)  # prefer full flash over lite, newest version first
-    print(f"Using Gemini model: {found[0][2]}")
-    return found[0][2]
+        body = json.dumps({
+            "model": model, "temperature": 0.2, "max_tokens": 300,
+            "messages": [{"role": "user", "content": prompt}],
+        }).encode()
+        for attempt in range(3):
+            req = urllib.request.Request(GROQ_URL, data=body, headers={
+                **UA, "Content-Type": "application/json",
+                "Authorization": f"Bearer {key}"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = json.loads(r.read())
+                _failures = 0
+                return data["choices"][0]["message"]["content"].strip()
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode("utf-8", "replace")[:300]
+                if e.code in (401, 403):
+                    raise StopAI(f"Groq rejected the key ({e.code}): {msg}")
+                if e.code == 429:
+                    if "per day" in msg.lower() or "TPD" in msg or "RPD" in msg:
+                        print(f"  {model}: daily limit reached, trying next model",
+                              file=sys.stderr)
+                        _dead_models.add(model)
+                        break
+                    wait = float(e.headers.get("retry-after", 20) or 20)
+                    time.sleep(min(wait, 60) + 1)
+                    continue
+                if e.code in (400, 404):
+                    print(f"  {model}: unavailable ({e.code}), trying next model",
+                          file=sys.stderr)
+                    _dead_models.add(model)
+                    break
+                if attempt < 2:
+                    time.sleep(5)
+                    continue
+                print(f"  Groq error {e.code}: {msg}", file=sys.stderr)
+                break
+            except Exception as e:  # noqa: BLE001
+                print(f"  Groq failed: {e}", file=sys.stderr)
+                break
+        else:
+            continue
+    if all(m in _dead_models for m in GROQ_MODELS):
+        raise StopAI("All Groq models are unavailable or out of free allowance.")
+    _failures += 1
+    if _failures >= 5:
+        raise StopAI("Groq keeps failing; stopping early.")
+    return None
 
 
 def summarise(match, home_news, away_news, key):
@@ -160,45 +204,20 @@ def summarise(match, home_news, away_news, key):
         "If neither team has anything relevant, reply exactly: NO_NEWS\n\n"
         f"{block(match['home'], home_news)}\n\n{block(match['away'], away_news)}"
     )
-    url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-           f"{GEMINI_MODEL}:generateContent?key={key}")
-    global gemini_failures
-    body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
-    for attempt in range(4):
-        try:
-            req = urllib.request.Request(
-                url, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = json.loads(r.read())
-            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        except urllib.error.HTTPError as e:
-            if e.code in (429, 503) and attempt < 3:
-                time.sleep(20 * (attempt + 1))
-                continue
-            print(f"  Gemini error {e.code} for {match['home']} v {match['away']}",
-                  file=sys.stderr)
-            gemini_failures += 1
-            if gemini_failures >= 5:
-                sys.exit("Gemini keeps failing; stopping. Check the key / model.")
-            return None
-        except Exception as e:  # noqa: BLE001
-            print(f"  Gemini failed: {e}", file=sys.stderr)
-            return None
+    return groq_chat(prompt, key)
 
 
 def main():
     dry = os.environ.get("DRY_RUN") == "1"
     api_key = os.environ.get("API_FOOTBALL_KEY", "")
-    gem_key = os.environ.get("GEMINI_API_KEY", "")
+    gem_key = os.environ.get("GROQ_API_KEY", "")
 
     if dry:
         fixtures = [{"id": "demo", "league": "Premier League",
                      "kickoff": None, "home": "Arsenal", "away": "Chelsea"}]
     else:
         if not api_key or not gem_key:
-            sys.exit("Set API_FOOTBALL_KEY and GEMINI_API_KEY.")
-        global GEMINI_MODEL
-        GEMINI_MODEL = pick_model(gem_key)
+            sys.exit("Set API_FOOTBALL_KEY and GROQ_API_KEY.")
         fixtures = fetch_fixtures(api_key)
     fixtures = add_jackpots(fixtures)
     print(f"{len(fixtures)} matches to check")
@@ -231,8 +250,15 @@ def main():
                 print("   -", n["title"])
             summary = "(dry run)"
         else:
-            summary = summarise(m, hn, an, gem_key)
-            time.sleep(4)  # stay under free-tier rate limits
+            try:
+                summary = summarise(m, hn, an, gem_key)
+            except StopAI as e:
+                print(f"Stopping AI step: {e}", file=sys.stderr)
+                for rest in fixtures[fixtures.index(m):]:
+                    if rest["id"] in previous and rest["id"] not in results:
+                        results[rest["id"]] = previous[rest["id"]]
+                break
+            time.sleep(2.5)  # stay under the free per-minute limit
             if summary is None:
                 if old:
                     results[m["id"]] = old

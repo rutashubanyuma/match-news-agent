@@ -5,15 +5,15 @@ Runs in the cloud (GitHub Actions, free) twice a day (00:00 and 12:00 UTC), even
 1. Pulls the next 7 days of fixtures from API-Football (10 leagues).
 2. Adds this week's jackpot matches from `jackpots.json`.
 3. Searches Google News RSS for injuries / absences / fatigue for each team.
-4. Summarises the headlines with a free Gemini model.
+4. Summarises the headlines with a free Groq model.
 5. Saves `match_news.json` (committed to the repo). Your app reads that file.
 
 ## Setup
 
 1. Create a GitHub repo and push this folder to it.
-2. Get a free Gemini key at https://aistudio.google.com (Get API key).
+2. Get a free Groq key at https://console.groq.com (API Keys).
 3. Repo > Settings > Secrets and variables > Actions > add two secrets:
-   `API_FOOTBALL_KEY` and `GEMINI_API_KEY`.
+   `API_FOOTBALL_KEY` and `GROQ_API_KEY`.
 4. Actions tab > "Match news" > Run workflow to test it.
 5. Your app fetches the file from
    `https://raw.githubusercontent.com/<you>/<repo>/main/match_news.json`
@@ -43,5 +43,5 @@ Matches with nothing relevant have `has_news: false`.
 ## Notes
 
 - Summaries use headlines only, not full articles, so detail is limited.
-- If the Gemini model name stops working, set `GEMINI_MODEL` to a current free model.
+- If the Groq model name stops working, set `GROQ_MODEL` to a current free model.
 - Google News links are redirect links; they open the original article.
