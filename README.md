@@ -1,6 +1,6 @@
 # Match news agent
 
-Runs in the cloud (GitHub Actions, free) every 6 hours, even when your Mac is off.
+Runs in the cloud (GitHub Actions, free) twice a day (00:00 and 12:00 UTC), even when your Mac is off.
 
 1. Pulls the next 7 days of fixtures from API-Football (10 leagues).
 2. Adds this week's jackpot matches from `jackpots.json`.

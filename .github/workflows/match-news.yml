@@ -2,7 +2,7 @@ name: Match news
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # every 6 hours (UTC)
+    - cron: "0 0,12 * * *"   # twice a day, 12 hours apart (00:00 and 12:00 UTC)
   workflow_dispatch: {}      # lets you run it by hand from the Actions tab
 
 permissions:
