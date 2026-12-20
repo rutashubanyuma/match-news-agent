@@ -39,7 +39,8 @@ LEAGUES = {
 
 API_FOOTBALL = "https://v3.football.api-sports.io"
 DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "7"))
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+GEMINI_MODEL = None  # chosen at start-up by pick_model()
+gemini_failures = 0
 REFRESH_HOURS = 6          # don't re-summarise a match more often than this
 MAX_HEADLINES = 8          # per team
 UA = {"User-Agent": "Mozilla/5.0 (match-news-agent)"}
@@ -123,6 +124,27 @@ def news_for(team):
     return out
 
 
+def pick_model(key):
+    """Use GEMINI_MODEL if set, else the newest stable 'flash' model the key can use."""
+    if os.environ.get("GEMINI_MODEL"):
+        return os.environ["GEMINI_MODEL"]
+    data = json.loads(http_get(
+        f"https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key={key}"))
+    found = []
+    for m in data.get("models", []):
+        name = m["name"].split("/", 1)[1]
+        if "generateContent" not in m.get("supportedGenerationMethods", []):
+            continue
+        mt = re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?", name)
+        if mt:
+            found.append((0 if mt.group(2) else 1, float(mt.group(1)), name))
+    if not found:
+        sys.exit("No usable Gemini flash model found for this key.")
+    found.sort(reverse=True)  # prefer full flash over lite, newest version first
+    print(f"Using Gemini model: {found[0][2]}")
+    return found[0][2]
+
+
 def summarise(match, home_news, away_news, key):
     def block(team, items):
         lines = [f"- {n['title']} ({n['source']}, {n['published']})" for n in items]
@@ -138,6 +160,7 @@ def summarise(match, home_news, away_news, key):
     )
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{GEMINI_MODEL}:generateContent?key={key}")
+    global gemini_failures
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
     for attempt in range(4):
         try:
@@ -152,6 +175,9 @@ def summarise(match, home_news, away_news, key):
                 continue
             print(f"  Gemini error {e.code} for {match['home']} v {match['away']}",
                   file=sys.stderr)
+            gemini_failures += 1
+            if gemini_failures >= 5:
+                sys.exit("Gemini keeps failing; stopping. Check the key / model.")
             return None
         except Exception as e:  # noqa: BLE001
             print(f"  Gemini failed: {e}", file=sys.stderr)
@@ -169,6 +195,8 @@ def main():
     else:
         if not api_key or not gem_key:
             sys.exit("Set API_FOOTBALL_KEY and GEMINI_API_KEY.")
+        global GEMINI_MODEL
+        GEMINI_MODEL = pick_model(gem_key)
         fixtures = fetch_fixtures(api_key)
     fixtures = add_jackpots(fixtures)
     print(f"{len(fixtures)} matches to check")
