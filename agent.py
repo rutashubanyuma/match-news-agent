@@ -137,7 +137,7 @@ def pick_models(key):
         return [os.environ["GROQ_MODEL"]]
     data = json.loads(http_get("https://api.groq.com/openai/v1/models",
                                {"Authorization": f"Bearer {key}"}))
-    skip = ("whisper", "tts", "guard", "orpheus", "embed", "playai", "safeguard", "compound")
+    skip = ("whisper", "tts", "guard", "orpheus", "embed", "playai", "safeguard", "compound", "allam")
     found = []
     for m in data.get("data", []):
         mid = m.get("id", "")
@@ -164,10 +164,13 @@ def groq_chat(prompt, key):
     for model in GROQ_MODELS:
         if model in _dead_models:
             continue
-        body = json.dumps({
-            "model": model, "temperature": 0.2, "max_tokens": 300,
+        payload = {
+            "model": model, "temperature": 0.2, "max_tokens": 2000,   # room for hidden reasoning
             "messages": [{"role": "user", "content": prompt}],
-        }).encode()
+        }
+        if "gpt-oss" in model:
+            payload["reasoning_effort"] = "low"
+        body = json.dumps(payload).encode()
         for attempt in range(3):
             req = urllib.request.Request(GROQ_URL, data=body, headers={
                 **UA, "Content-Type": "application/json",
@@ -175,8 +178,13 @@ def groq_chat(prompt, key):
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     data = json.loads(r.read())
+                text = (data["choices"][0]["message"].get("content") or "").strip()
+                text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+                if not text:   # reasoning used the whole budget: never store an empty summary
+                    print(f"  {model}: empty answer", file=sys.stderr)
+                    break
                 _failures = 0
-                return data["choices"][0]["message"]["content"].strip()
+                return text
             except urllib.error.HTTPError as e:
                 msg = e.read().decode("utf-8", "replace")[:300]
                 if e.code in (401, 403):
