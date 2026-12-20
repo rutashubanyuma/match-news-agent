@@ -39,7 +39,7 @@ LEAGUES = {
 
 API_FOOTBALL = "https://v3.football.api-sports.io"
 DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "7"))
-REFRESH_HOURS = 6          # don't re-summarise a match more often than this
+REFRESH_HOURS = float(os.environ.get("REFRESH_HOURS", "6"))   # don't re-summarise a match more often than this
 MAX_HEADLINES = 8          # per team
 UA = {"User-Agent": "Mozilla/5.0 (match-news-agent)"}
 

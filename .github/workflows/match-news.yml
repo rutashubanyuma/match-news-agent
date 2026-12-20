@@ -3,7 +3,12 @@ name: Match news
 on:
   schedule:
     - cron: "0 0,12 * * *"   # twice a day, 12 hours apart (00:00 and 12:00 UTC)
-  workflow_dispatch: {}      # lets you run it by hand from the Actions tab
+  workflow_dispatch:         # lets you run it by hand from the Actions tab
+    inputs:
+      force:
+        description: "Re-summarise every match now, ignoring the 6-hour cache"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,6 +25,7 @@ jobs:
         env:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          REFRESH_HOURS: ${{ inputs.force && '0' || '6' }}
         run: python agent.py
       - name: Commit results
         run: |
