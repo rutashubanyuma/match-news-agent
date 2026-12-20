@@ -154,8 +154,10 @@ def summarise(match, home_news, away_news, key):
         f"Match: {match['home']} vs {match['away']} ({match['league']}).\n"
         "Using ONLY the headlines below, write a short summary (max 80 words) of "
         "injuries, suspensions/absences and fatigue (e.g. fixture congestion, "
-        "travel) for each team. Do not invent players or facts. If the headlines "
-        "contain nothing relevant, reply exactly: NO_NEWS\n\n"
+        "travel) for each team. Do not invent players or facts. Only mention a "
+        "team if the headlines give specific information about it; if a team has "
+        "none, leave it out entirely and never write that nothing was found. "
+        "If neither team has anything relevant, reply exactly: NO_NEWS\n\n"
         f"{block(match['home'], home_news)}\n\n{block(match['away'], away_news)}"
     )
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
