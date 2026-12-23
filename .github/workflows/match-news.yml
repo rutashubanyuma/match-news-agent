@@ -38,6 +38,7 @@ jobs:
         env:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: openai/gpt-oss-20b   # the bigger gpt-oss-120b allows 100 free requests a day: kept for the soccer-app's player news
           SOCCER_APP_JACKPOTS: soccer-app-src/data/jackpots.json
           REFRESH_HOURS: ${{ inputs.force && '0' || '6' }}
         run: python agent.py
